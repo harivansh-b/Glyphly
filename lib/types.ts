@@ -1,0 +1,16 @@
+export type Shape = { x: number; y: number; w: number; h: number; row: number; path: string };
+export type Sheet = { width: number; height: number; shapes: Shape[] };
+export type FontItem = { char: string; shapes: number[] };
+
+/** One letter on the sheet. Usually one shape, more after a join. */
+export type Letter = { id: string; shapes: number[]; skipped: boolean };
+
+export type SavedFont = {
+  id: string;
+  name: string;
+  created: number;
+  spacing: number;
+  font: Blob;
+  photo: Blob;
+  items: FontItem[];
+};

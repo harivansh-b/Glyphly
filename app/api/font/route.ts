@@ -1,56 +1,63 @@
-import { NextResponse } from "next/server";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { promises as fs } from "node:fs";
-import path from "node:path";
-import os from "node:os";
+import { errorResponse, readForm, readImage, RequestError } from "@/lib/requests";
+import type { FontItem, Sheet } from "@/lib/types";
+import { runWorker } from "@/lib/worker";
 
-const execFileAsync = promisify(execFile);
+function parseItems(raw: string): FontItem[] {
+  let items: unknown;
+  try {
+    items = JSON.parse(raw);
+  } catch {
+    throw new RequestError("The letter list is not valid JSON.", 400);
+  }
+  const valid =
+    Array.isArray(items) &&
+    items.length > 0 &&
+    items.length <= 200 &&
+    items.every(
+      (item) =>
+        typeof item?.char === "string" &&
+        Array.from(item.char).length === 1 &&
+        Array.isArray(item.shapes) &&
+        item.shapes.every(Number.isInteger),
+    );
+  if (!valid) throw new RequestError("Each letter needs one character and its shapes.", 400);
+  return items as FontItem[];
+}
 
 export async function POST(request: Request) {
-  const form = await request.formData();
-  const file = form.get("image");
-  const characters = String(form.get("characters") || "").replace(/\s/g, "");
-  if (!(file instanceof File) || !characters)
-    return NextResponse.json(
-      { error: "Upload a glyph sheet and provide its characters in order." },
-      { status: 400 },
-    );
-  if (characters.length > 96)
-    return NextResponse.json(
-      { error: "Use at most 96 characters per glyph sheet." },
-      { status: 400 },
-    );
-  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "glyphly-"));
-  const imagePath = path.join(workDir, "reference.png");
-  const fontPath = path.join(workDir, "glyphly-recreation.ttf");
   try {
-    await fs.writeFile(imagePath, Buffer.from(await file.arrayBuffer()));
-    await execFileAsync(
-      "python",
-      [
-        path.join(process.cwd(), "scripts", "generate_font.py"),
-        "--image",
-        imagePath,
-        "--characters",
-        characters,
-        "--output",
-        fontPath,
-      ],
-      { timeout: 30_000 },
-    );
-    const font = await fs.readFile(fontPath);
-    return new Response(font, {
+    const form = await readForm(request);
+    const image = await readImage(form);
+    const raw = form.get("items");
+    let items: FontItem[];
+    if (typeof raw === "string") {
+      items = parseItems(raw);
+    } else {
+      const characters = Array.from(String(form.get("characters") || "").replace(/\s/g, ""));
+      if (!characters.length) throw new RequestError("Type the characters in the photo, in order.", 400);
+      const sheet = await runWorker<Sheet>({ op: "segment", image });
+      if (sheet.shapes.length !== characters.length)
+        throw new RequestError(
+          `Found ${sheet.shapes.length} letters in the photo but got ${characters.length} characters.`,
+          422,
+        );
+      items = characters.map((char, index) => ({ char, shapes: [index] }));
+    }
+    const { font } = await runWorker<{ font: string }>({
+      op: "build",
+      image,
+      items,
+      name: String(form.get("name") || "").slice(0, 80),
+      spacing: Number(form.get("spacing")) || 0,
+    });
+    return new Response(Buffer.from(font, "base64"), {
       headers: {
         "Content-Type": "font/ttf",
-        "Content-Disposition": 'attachment; filename="glyphly-recreation.ttf"',
+        "Content-Disposition": 'attachment; filename="glyphly.ttf"',
+        "Cache-Control": "no-store",
       },
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Font generation failed.";
-    return NextResponse.json({ error: message.slice(0, 500) }, { status: 422 });
-  } finally {
-    await fs.rm(workDir, { recursive: true, force: true });
+    return errorResponse(error);
   }
 }
