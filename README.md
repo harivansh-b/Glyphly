@@ -1,5 +1,13 @@
 # Glyphly
 
+[![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org)
+[![React](https://img.shields.io/badge/React-19-20232A?logo=react&logoColor=61DAFB)](https://react.dev)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org)
+[![OpenCV](https://img.shields.io/badge/OpenCV-4-5C3EE8?logo=opencv&logoColor=white)](https://opencv.org)
+[![Motion](https://img.shields.io/badge/Motion-15-FFF312?logo=motion&logoColor=black)](https://motion.dev)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
+
 Turn a photo of letters into a font. Add a photo of drawn or printed letters, check the characters, test the result in the browser and download an installable `.ttf`.
 
 ## Setup
@@ -26,7 +34,23 @@ If a letter breaks into pieces, select them and choose Join. If a smudge is pick
 
 ## How it fits together
 
-See [architecture.md](architecture.md).
+```mermaid
+flowchart LR
+    P["Photo of letters"] --> B["Browser<br/>shrinks the photo"]
+    B --> S["/api/segment"]
+    S <--> W["Python worker<br/>finds, traces, builds"]
+    S --> C["Check characters,<br/>join or leave out letters"]
+    C --> F["/api/font"]
+    F <--> W
+    F --> T["Test, save and<br/>download the TTF"]
+    C -.->|"optional"| A["/api/analyze"]
+    A -.-> O["OpenAI<br/>reads the letters"]
+```
+
+The browser handles corrections, testing and saved fonts. Next.js checks each request and passes it to one long-running Python process, which traces the letters and writes the font. Nothing is stored on the server.
+
+[architecture.md](architecture.md) explains each part in detail.
+
 
 ```text
 app/page.tsx               The page, top to bottom
