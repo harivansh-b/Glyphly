@@ -1,98 +1,67 @@
 # Glyphly
 
-Glyphly turns found lettering into a usable font. Upload a glyph sheet, map the character order, preview the direction, and download an installable `.ttf` file.
+Turn a photo of letters into a font. Add a photo of drawn or printed letters, check the characters, test the result in the browser and download an installable `.ttf`.
 
-## Architecture
+## Setup
 
-See [architecture.md](architecture.md) for the system diagram, request contracts, runtime boundaries, and deployment notes.
-
-The architecture document includes Mermaid diagrams for the system flow, ML/font pipeline, and production job sequence.
-
-```text
-Browser (ToolShell)
-  ├─ reference upload + character order
-  ├─ POST /api/analyze ── OpenAI Responses API (optional style read)
-  └─ POST /api/font ───── Python worker
-                            ├─ OpenCV: threshold + glyph segmentation
-                            └─ fontTools: contours → TrueType font
-```
-
-The active UI lives in `app/tool-shell.tsx`. Its CSS module owns the tool layout and the global CSS files provide the brand palette, typography, motion, header, footer, and responsive behavior.
-
-## Project structure
-
-```text
-app/
-  api/analyze/route.ts       Optional image/style analysis endpoint
-  api/font/route.ts          Multipart glyph-sheet → TTF endpoint
-  globals.css                Base styles and font imports
-  layout.tsx                 Metadata, global styles, and ToolShell mount
-  page.tsx                   App Router root route placeholder
-  tool-shell.tsx             Main product workflow
-  tool-shell.module.css      Tool-specific layout and interaction styles
-  *.css                      Brand, motion, responsive, and cascade layers
-public/
-  favicon-clean.svg          Browser icon
-  glyphly-mark-clean.svg     Header logo mark
-scripts/
-  generate_font.py           OpenCV + fontTools font generation worker
-```
-
-## Local setup
-
-Requirements: Node.js/npm and Python 3.13+ with `opencv-python`, `Pillow`, and `fonttools` available.
+You need Node.js 20.9+ and Python 3.10+.
 
 ```bash
 npm install
+pip install -r requirements.txt
 npm run dev
 ```
 
 Open `http://localhost:3000`.
 
-## Environment
+Everything works without configuration. To turn on "Read them for me", copy `.env.example` to `.env.local` and set `OPENAI_API_KEY`. That button sends the photo to OpenAI; nothing else does. Set `PYTHON_BIN` if Python isn't on your path as `python` (Windows) or `python3`.
 
-Copy `.env.example` to `.env.local`:
+## What makes a good photo
 
-```env
-OPENAI_API_KEY=your_key_here
-OPENAI_VISION_MODEL=gpt-4.1-mini
-```
+- Dark ink on plain paper, or light on dark. Uneven light is corrected.
+- A clear gap between letters, in as many rows as you like.
+- Each character once. If a letter only exists in one case, it fills in for the other.
 
-The key is used only by the server-side analysis route. Never expose it in client code or commit `.env.local`.
+If a letter breaks into pieces, select them and choose Join. If a smudge is picked up, choose Leave out.
 
-## Input format
+## How it fits together
 
-For font generation, upload one clearly separated horizontal row of glyphs and enter the matching character order. For example:
+See [architecture.md](architecture.md).
 
 ```text
-Image:  A     B     C     D
-Input:  ABCD
+app/page.tsx               The page, top to bottom
+app/scenes.css             Layout, type and scroll motion
+app/api/segment            Photo → letter outlines
+app/api/font               Photo + characters → TTF
+app/api/analyze            Photo → characters (optional, OpenAI)
+components/workshop.tsx    Main flow and state; the other components are its parts
+components/journey.tsx     Hero and the scroll sequence that follows it
+components/scroll.tsx      Shared heading and frame used by every section
+lib/site.ts                Your name and footer links
+lib/worker.ts              Keeps one Python process running
+lib/client.ts              Uploads, downloads and saved fonts (IndexedDB)
+scripts/generate_font.py   Finds, traces and builds
+scripts/make_sample.py     Draws the three sample sheets and builds their fonts
 ```
-
-The current tracer is intentionally deterministic and works best with high-contrast, single-row glyph sheets. Multi-row layouts, automatic character recognition, spacing refinement, kerning, and alternate glyphs are planned next.
 
 ## API
 
-### `POST /api/analyze`
+All three routes take multipart form data with an `image` (PNG, JPG or WebP, up to 7.5 MB). Errors come back as `{ "error": "…" }`.
 
-Accepts JSON containing a base64 image data URL. Returns structured lettering recommendations. Requires `OPENAI_API_KEY`; requests use `store: false`.
+| Route | Other fields | Returns |
+| --- | --- | --- |
+| `POST /api/segment` | none | `{ width, height, shapes: [{ x, y, w, h, row, path }] }` |
+| `POST /api/font` | `characters` in reading order, or `items` as JSON `[{ "char": "A", "shapes": [0] }]`; optional `name`, `spacing` | the `.ttf` file |
+| `POST /api/analyze` | optional `count` | `{ characters }` |
 
-### `POST /api/font`
+## Checks
 
-Accepts multipart form data:
-
-- `image`: glyph-sheet file
-- `characters`: characters in left-to-right order
-
-Returns `glyphly-recreation.ttf` as an attachment.
+```bash
+npm test
+npm run typecheck
+npm run build
+```
 
 ## Deployment
 
-The Next.js UI can be deployed to Vercel. The `/api/font` route requires a Node runtime with Python, OpenCV, Pillow, and fontTools available; for production, deploy that worker to a Python-capable service and point the route at it, or package the worker in a container. Add the environment variables from `.env.example` in the deployment platform.
-
-## Verification
-
-```bash
-npx tsc --noEmit
-npm run build
-```
+The API routes start a Python process, so host this somewhere that runs Node and Python together, such as a container. It won't make fonts on Vercel's Node runtime. There is no sign-in or rate limiting, so add a limit in front of `/api` before opening it to the public, especially with an OpenAI key set.
