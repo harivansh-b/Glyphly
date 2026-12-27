@@ -12,6 +12,7 @@ from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageOps
 
 import generate_font as worker
+import letter_reader
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 
@@ -87,6 +88,28 @@ class FontTests(unittest.TestCase):
         data = png(ring_and_bar())
         result = worker.build(data, [dict(char="K", shapes=[0, 1])], "Test")
         self.assertEqual(result["glyphs"], 1)
+
+    def test_letters_are_read_from_the_sample_sheets(self):
+        for name, expected in (
+            ("sample", self.characters),
+            ("nib", self.characters.replace("-", "")),
+            ("chalk", self.characters.replace("-", "")),
+        ):
+            with open(os.path.join(ROOT, "public", f"{name}-sheet.webp"), "rb") as file:
+                shapes = worker.segment(file.read())["shapes"]
+            self.assertEqual("".join(s["char"] for s in shapes), expected, name)
+
+    def test_reader_never_repeats_a_character(self):
+        scores = letter_reader.score([np.ones((32, 32), np.float32)] * 40, np.ones((40, 2)))
+        self.assertEqual(len(set(letter_reader.decode(scores))), 40)
+
+    def test_order_settles_lookalikes(self):
+        at = letter_reader.CHARS.index
+        scores = np.full((4, len(letter_reader.CHARS)), -12.0, np.float32)
+        for index, char in enumerate("NOPQ"):
+            scores[index, at(char)] = -0.2
+        scores[1, at("O")], scores[1, at("0")] = -1.5, -0.3  # looks more like a zero
+        self.assertEqual("".join(letter_reader.CHARS[i] for i in letter_reader.decode(scores)), "NOPQ")
 
     def test_problems_are_explained(self):
         blank = png(Image.new("L", (300, 200), 255))
