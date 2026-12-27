@@ -32,6 +32,8 @@ from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from PIL import Image, ImageOps
 
+import letter_reader
+
 cv2.setNumThreads(1)
 
 MAX_PIXELS = 50_000_000
@@ -354,6 +356,11 @@ def read_sheet(data):
     letters = [letter for letter in letters if letter["contours"]]
     if not letters:
         raise UserError("No letters found. Try a sharper photo with darker ink.")
+    masks = [
+        np.isin(labels[letter["y0"] : letter["y1"], letter["x0"] : letter["x1"]], letter["ids"]) for letter in letters
+    ]
+    for letter, char, sure in zip(letters, *letter_reader.read(letters, masks)):
+        letter["char"], letter["sure"] = char, sure
     sheet = dict(width=gray.shape[1], height=gray.shape[0], letters=letters)
     _cache[key] = sheet
     while len(_cache) > 8:
@@ -374,6 +381,8 @@ def segment(data):
                 h=letter["y1"] - letter["y0"],
                 row=letter["row"],
                 path=svg_path(letter["contours"]),
+                char=letter["char"],
+                sure=letter["sure"],
             )
             for letter in sheet["letters"]
         ],

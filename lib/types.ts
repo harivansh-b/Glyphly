@@ -1,4 +1,4 @@
-export type Shape = { x: number; y: number; w: number; h: number; row: number; path: string };
+export type Shape = { x: number; y: number; w: number; h: number; row: number; path: string; char: string; sure: boolean };
 export type Sheet = { width: number; height: number; shapes: Shape[] };
 export type FontItem = { char: string; shapes: number[] };
 
