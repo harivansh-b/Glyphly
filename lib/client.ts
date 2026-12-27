@@ -16,12 +16,12 @@ async function post(url: string, form: FormData) {
 
 /** Phone photos are far bigger than tracing needs, so shrink them before they leave the browser. */
 export async function prepare(file: Blob): Promise<Blob> {
-  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error("Use a PNG, JPG or WebP photo.");
   const bitmap = await createImageBitmap(file).catch(() => {
     throw new Error("That file couldn’t be opened as a photo.");
   });
   const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
-  if (scale === 1 && file.size < 4_000_000) {
+  // Anything this browser can open is welcome; the server only has to know three formats.
+  if (scale === 1 && file.size < 4_000_000 && /^image\/(png|jpeg|webp)$/.test(file.type)) {
     bitmap.close();
     return file;
   }
