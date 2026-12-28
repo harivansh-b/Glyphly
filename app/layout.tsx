@@ -1,22 +1,21 @@
 import type { Metadata, Viewport } from "next";
-import { Anybody, Instrument_Sans } from "next/font/google";
+import { Gabarito } from "next/font/google";
 import "./globals.css";
 import "./scenes.css";
 
-const display = Anybody({ axes: ["wdth"], subsets: ["latin"], variable: "--display" });
-const body = Instrument_Sans({ subsets: ["latin"], variable: "--body" });
+const type = Gabarito({ subsets: ["latin"], variable: "--type" });
 
 export const metadata: Metadata = {
   title: "Glyphly",
   description:
-    "Add a photo of hand-drawn or printed letters. Glyphly traces each one and gives you a font file you can install.",
+    "Write the alphabet on paper, take a photo, and get your handwriting as a font you can use in any app. Free, with no account.",
   icons: { icon: "/favicon-clean.svg" },
 };
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#e76549" },
-    { media: "(prefers-color-scheme: dark)", color: "#3a130b" },
+    { media: "(prefers-color-scheme: light)", color: "#2340e0" },
+    { media: "(prefers-color-scheme: dark)", color: "#0d1640" },
   ],
 };
 
@@ -25,7 +24,7 @@ const theme = `try{const t=localStorage.getItem("theme");if(t==="dark"||t==="lig
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${display.variable} ${body.variable}`} suppressHydrationWarning>
+    <html lang="en" className={type.variable} suppressHydrationWarning>
       <body>
         <script dangerouslySetInnerHTML={{ __html: theme }} />
         {children}
