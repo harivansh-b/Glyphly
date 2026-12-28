@@ -1,4 +1,3 @@
-import { Results } from "@/components/results";
 import { Suspense } from "react";
 import { Footer } from "@/components/footer";
 import { Nav } from "@/components/nav";
@@ -63,9 +62,6 @@ export default function Page() {
       <main>
         <Journey width={width} height={height} count={shapes.length} scale={GROW} letters={letters} hole={hole} />
         {/* Each boundary starts up on its own, so no single task holds up the page. */}
-        <Suspense>
-          <Results />
-        </Suspense>
         <Suspense>
           <Workshop sampleCharacters={characters} />
         </Suspense>
