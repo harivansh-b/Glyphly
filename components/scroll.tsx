@@ -17,17 +17,24 @@ export function MotionRoot({ children }: { children: ReactNode }) {
 /** Passes scroll progress to CSS, where the actual movement is described. */
 export const vars = (values: Record<string, MotionValue<number> | number>) => values as unknown as CSSProperties;
 
-/** Splits a line so its letters can rise one after another. Screen readers get the plain text. */
-export function Letters({ children }: { children: string }) {
-  let n = 0;
+export type HandFont = "marker" | "nib" | "chalk";
+
+/** A word set in a font Glyphly made from a photo. One per heading, so the type itself shows what comes out. */
+export function Hand({ font = "marker", children }: { font?: HandFont; children: ReactNode }) {
+  return <span className={`hand ${font}`}>{children}</span>;
+}
+
+/** Splits a line so each letter can move by itself. Screen readers get the plain text. */
+export function Letters({ children, from = 0 }: { children: string; from?: number }) {
+  let n = from;
   return (
     <>
       <span className="sr">{children}</span>
-      <span className="rise" aria-hidden="true">
+      <span className="split" aria-hidden="true">
         {children.split(" ").map((word, index) => (
           <span key={index}>
             {Array.from(word).map((char) => (
-              <i key={n} style={{ "--n": n++ } as CSSProperties}>
+              <i key={n} data-c={char} style={{ "--n": n++ } as CSSProperties}>
                 {char}
               </i>
             ))}
