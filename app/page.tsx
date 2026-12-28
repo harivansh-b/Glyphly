@@ -38,16 +38,6 @@ function arrange(lines: string[]): FlyingLetter[] {
 
 const letters = arrange(["MAKE IT", "YOURS"]);
 
-/** The inside of the O once it has landed: the opening the view passes through. */
-const o = letters.find((letter) => characters[letter.index] === "O")!;
-const oWide = shapes[o.index].w * GROW;
-const hole = {
-  x: o.x + o.dx + oWide / 2,
-  y: o.y + o.h + o.dy - (o.h * GROW) / 2,
-  rx: oWide * 0.38,
-  ry: o.h * GROW * 0.38,
-};
-
 export default function Page() {
   return (
     <MotionRoot>
@@ -60,7 +50,7 @@ export default function Page() {
       </svg>
       <Nav />
       <main>
-        <Journey width={width} height={height} count={shapes.length} scale={GROW} letters={letters} hole={hole} />
+        <Journey width={width} height={height} count={shapes.length} scale={GROW} letters={letters} />
         {/* Each boundary starts up on its own, so no single task holds up the page. */}
         <Suspense>
           <Workshop sampleCharacters={characters} />
