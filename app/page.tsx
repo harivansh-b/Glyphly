@@ -53,7 +53,7 @@ export default function Page() {
         <Journey width={width} height={height} count={shapes.length} scale={GROW} letters={letters} />
         {/* Each boundary starts up on its own, so no single task holds up the page. */}
         <Suspense>
-          <Workshop sampleCharacters={characters} />
+          <Workshop />
         </Suspense>
       </main>
       <Suspense>

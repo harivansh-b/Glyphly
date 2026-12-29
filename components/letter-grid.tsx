@@ -29,41 +29,52 @@ export function LetterArt({ letter, shapes }: { letter: Letter; shapes: Shape[] 
 type Props = {
   letters: Letter[];
   shapes: Shape[];
-  names: Map<string, string>;
-  selected: Set<string>;
-  onToggle: (id: string) => void;
+  selected: string | null;
+  onSelect: (id: string | null) => void;
 };
 
-export function LetterGrid({ letters, shapes, names, selected, onToggle }: Props) {
+/** One group per row of the photo, so finding a letter here is the same as finding it there. */
+export function LetterGrid({ letters, shapes, selected, onSelect }: Props) {
+  const rows = new Map<number, Letter[]>();
+  for (const letter of letters) {
+    const row = shapes[letter.shapes[0]].row;
+    rows.set(row, [...(rows.get(row) ?? []), letter]);
+  }
   return (
-    <ul className="letters">
-      <AnimatePresence mode="popLayout">
-        {letters.map((letter, index) => {
-          const name = names.get(letter.id);
-          return (
-            <m.li
-              key={letter.id}
-              layout="position"
-              initial={{ opacity: 0, scale: 0.8 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.7 }}
-              transition={{ type: "spring", stiffness: 480, damping: 32 }}
-            >
-              <button
-                type="button"
-                aria-pressed={selected.has(letter.id)}
-                aria-label={`Letter ${index + 1}${letter.skipped ? ", left out" : name ? `, ${name}` : ", no character yet"}`}
-                data-skipped={letter.skipped || undefined}
-                onClick={() => onToggle(letter.id)}
-              >
-                <LetterArt letter={letter} shapes={shapes} />
-                <span>{letter.skipped ? "Left out" : (name ?? "–")}</span>
-              </button>
-            </m.li>
-          );
-        })}
-      </AnimatePresence>
-    </ul>
+    <div className="rows">
+      {[...rows].map(([row, members], index) => (
+        <ul className="letters" key={row} aria-label={`Row ${index + 1}`}>
+          <AnimatePresence mode="popLayout" initial={false}>
+            {members.map((letter) => {
+              const doubtful = !letter.skipped && (!letter.char || !letter.sure);
+              const note = letter.skipped ? ", left out" : !letter.char ? "no character yet" : doubtful ? ", check this" : "";
+              return (
+                <m.li
+                  key={letter.id}
+                  layout="position"
+                  exit={{ opacity: 0, scale: 0.8 }}
+                  transition={{ duration: 0.22, ease: [0.24, 1, 0.4, 1] }}
+                >
+                  <button
+                    type="button"
+                    id={`letter-${letter.id}`}
+                    data-letter={letter.id}
+                    aria-pressed={selected === letter.id}
+                    aria-label={`${letter.char}${note}`}
+                    data-skipped={letter.skipped || undefined}
+                    data-check={doubtful || undefined}
+                    onClick={() => onSelect(selected === letter.id ? null : letter.id)}
+                  >
+                    <LetterArt letter={letter} shapes={shapes} />
+                    <span key={letter.char}>{letter.skipped ? "Out" : letter.char || "?"}</span>
+                  </button>
+                </m.li>
+              );
+            })}
+          </AnimatePresence>
+        </ul>
+      ))}
+    </div>
   );
 }
 

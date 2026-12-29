@@ -1,59 +1,70 @@
 "use client";
 
-import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { buildFont, download, findLetters, listFonts, prepare, readLetters, removeFont, saveFont } from "@/lib/client";
+import { flushSync } from "react-dom";
+import { buildFont, download, findLetters, listFonts, prepare, removeFont, saveFont } from "@/lib/client";
 import type { Letter, SavedFont, Sheet } from "@/lib/types";
 import { Burst } from "./burst";
+import { trySample } from "./choose-photo";
+import { LetterEditor } from "./letter-editor";
 import { HoldButton } from "./hold-button";
 import { LetterGrid, LetterSkeleton } from "./letter-grid";
 import { SavedFonts } from "./saved-fonts";
-import { Frame, Head } from "./scroll";
-import { SelectionBar } from "./selection-bar";
+import { glideTo } from "./paper";
+import { Hand } from "./scroll";
 import { Tester } from "./tester";
 
-const UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const LOWER = UPPER.toLowerCase();
-const DIGITS = "0123456789";
-/** Most sheets are a plain alphabet, so the count alone is a good first guess. */
-const GUESSES: Record<number, string> = {
-  10: DIGITS,
-  26: UPPER,
-  36: UPPER + DIGITS,
-  52: UPPER + LOWER,
-  62: UPPER + LOWER + DIGITS,
-};
+const STEPS = ["Photo", "Check", "Font"];
+const SAMPLES = [
+  { name: "sample", label: "Marker", family: "Glyphly Sample" },
+  { name: "nib", label: "Broad nib", family: "Glyphly Nib" },
+  { name: "chalk", label: "Chalk", family: "Glyphly Chalk" },
+];
 
 type Photo = { blob: Blob; url: string };
-type Busy = "finding" | "reading" | "building" | null;
+type Busy = "finding" | "building" | null;
 
 async function loadFace(font: SavedFont) {
   const face = new FontFace(`glyphly-${font.id}`, await font.font.arrayBuffer());
   document.fonts.add(await face.load());
 }
 
-function scrollTo(id: string) {
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  document.getElementById(id)?.scrollIntoView({ behavior: still ? "auto" : "smooth" });
+const isStill = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** The picture that was clicked travels into the workshop, so it is clearly the same sheet. */
+function carrySheet(from: HTMLElement | null, update: () => void) {
+  if (!from || !document.startViewTransition || isStill()) return update();
+  const root = document.documentElement;
+  from.style.viewTransitionName = "sheet";
+  root.dataset.travel = "";
+  const trip = document.startViewTransition(() => {
+    from.style.viewTransitionName = "";
+    update();
+  });
+  trip.ready.catch(() => {}); // skipped when the tab is hidden; the update still happens
+  trip.finished.catch(() => {}).finally(() => delete root.dataset.travel);
 }
 
-export function Workshop({ sampleCharacters }: { sampleCharacters: string }) {
+export function Workshop() {
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [letters, setLetters] = useState<Letter[]>([]);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [typed, setTyped] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [typing, setTyping] = useState<string | null>(null); // the whole line, while it is being typed
   const [name, setName] = useState("My lettering");
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState("");
   const [shakes, setShakes] = useState(0);
   const [dropping, setDropping] = useState(false);
   const [bursts, setBursts] = useState(0);
+  const [made, setMade] = useState(false);
 
   const [fonts, setFonts] = useState<SavedFont[]>([]);
   const [current, setCurrent] = useState<SavedFont | null>(null);
   const [spacing, setSpacing] = useState(0);
+  const [sample, setSample] = useState(SAMPLES[0]); // what the test sheet shows until there is a font
   const [removed, setRemoved] = useState<SavedFont | null>(null);
 
   const attempt = useRef(0); // ignores replies for a photo that has since been replaced
@@ -66,28 +77,42 @@ export function Workshop({ sampleCharacters }: { sampleCharacters: string }) {
     setPhoto(null);
     setSheet(null);
     setLetters([]);
-    setSelected(new Set());
-    setTyped("");
+    setSelected(null);
+    setTyping(null);
+    setMade(false);
     setError("");
     setBusy(null);
   }, []);
 
   const open = useCallback(
-    async (file: Blob, characters?: string) => {
+    async (file: Blob, from?: HTMLElement | null) => {
       reset();
       const mine = attempt.current;
       setBusy("finding");
-      scrollTo("make");
+      if (from === undefined) glideTo("make");
       try {
         const blob = await prepare(file);
         if (mine !== attempt.current) return;
-        url.current = URL.createObjectURL(blob);
-        setPhoto({ blob, url: url.current });
+        const shown = { blob, url: URL.createObjectURL(blob) };
+        url.current = shown.url;
+        if (from !== undefined)
+          carrySheet(from, () => {
+            flushSync(() => setPhoto(shown));
+            glideTo("make", true);
+          });
+        else setPhoto(shown);
         const found = await findLetters(blob);
         if (mine !== attempt.current) return;
         setSheet(found);
-        setLetters(found.shapes.map((_, index) => ({ id: String(index), shapes: [index], skipped: false })));
-        setTyped(characters ?? GUESSES[found.shapes.length] ?? "");
+        setLetters(
+          found.shapes.map(({ char, sure }, index) => ({
+            id: String(index),
+            shapes: [index],
+            char,
+            sure,
+            skipped: false,
+          })),
+        );
         setBusy(null);
       } catch (problem) {
         if (mine !== attempt.current) return;
@@ -108,11 +133,12 @@ export function Workshop({ sampleCharacters }: { sampleCharacters: string }) {
   }, []);
 
   useEffect(() => {
-    const sample = async () => {
+    const sample = async (event: Event) => {
+      const { src, from } = (event as CustomEvent<{ src: string; from: HTMLElement | null }>).detail;
       try {
-        const response = await fetch("/sample-sheet.webp");
+        const response = await fetch(src);
         if (!response.ok) throw new Error();
-        await open(await response.blob(), sampleCharacters);
+        await open(await response.blob(), from);
       } catch {
         setError("The sample sheet didn’t load. Try again.");
       }
@@ -137,7 +163,7 @@ export function Workshop({ sampleCharacters }: { sampleCharacters: string }) {
       if (file?.type.startsWith("image/")) open(file);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelected(new Set());
+      if (event.key === "Escape") setSelected(null);
     };
     window.addEventListener("glyphly:sample", sample);
     window.addEventListener("dragover", over);
@@ -153,7 +179,7 @@ export function Workshop({ sampleCharacters }: { sampleCharacters: string }) {
       window.removeEventListener("paste", paste);
       window.removeEventListener("keydown", escape);
     };
-  }, [open, sampleCharacters]);
+  }, [open]);
 
   useEffect(() => {
     if (!removed) return;
@@ -162,94 +188,99 @@ export function Workshop({ sampleCharacters }: { sampleCharacters: string }) {
   }, [removed]);
 
   const kept = useMemo(() => letters.filter((letter) => !letter.skipped), [letters]);
-  const characters = useMemo(() => Array.from(typed.replace(/\s/g, "")), [typed]);
-  const names = useMemo(
-    () => new Map(kept.flatMap((letter, index) => (characters[index] ? [[letter.id, characters[index]]] : []))),
-    [kept, characters],
-  );
-  const repeated = characters.find((char, index) => characters.indexOf(char) !== index);
-  const matches = kept.length > 0 && characters.length === kept.length && !repeated;
+  const counts = new Map<string, number>();
+  for (const { char } of kept) if (char) counts.set(char, (counts.get(char) ?? 0) + 1);
+  const repeated = kept.filter((letter) => (counts.get(letter.char) ?? 0) > 1);
+  const unnamed = kept.filter((letter) => !letter.char);
+  const guesses = kept.filter((letter) => letter.char && !letter.sure);
+  const blocked = [...unnamed, ...repeated];
+  const toCheck = [...new Set([...blocked, ...guesses])];
+  const ready = kept.length > 0 && !blocked.length;
 
-  let hint = `${characters.length} of ${kept.length} typed`;
-  if (repeated) hint = `“${repeated}” is typed twice. Leave one out.`;
-  else if (matches) hint = `All ${kept.length} letters matched`;
-  else if (characters.length > kept.length)
-    hint = `${characters.length - kept.length} too many. The photo has ${kept.length} letters.`;
+  let status = `All ${kept.length} letters named`;
+  if (unnamed.length) status = `${unnamed.length} still ${unnamed.length === 1 ? "needs" : "need"} a character`;
+  else if (repeated.length) status = `“${repeated[0].char}” is used twice`;
+  else if (guesses.length) status = `${guesses.length} worth a second look`;
 
-  const picked = letters.filter((letter) => selected.has(letter.id));
-  const positions = picked.map((letter) => letters.indexOf(letter));
-  const canJoin =
-    picked.length > 1 &&
-    picked.length <= 6 &&
-    positions.every((at, index) => !index || at === positions[index - 1] + 1);
+  const picked = letters.find((letter) => letter.id === selected);
+  const rowOf = (letter: Letter) => sheet?.shapes[letter.shapes[0]].row;
+  const following = picked && letters[letters.indexOf(picked) + 1];
+  const canJoin = !!picked && !!following && rowOf(picked) === rowOf(following);
 
-  const toggle = (id: string) =>
-    setSelected((before) => {
-      const next = new Set(before);
-      if (!next.delete(id)) next.add(id);
-      return next;
+  /** Select a letter, or go back to the one just left so the keyboard keeps its place. */
+  const select = (id: string | null) => {
+    const back = selected;
+    setSelected(id);
+    requestAnimationFrame(() => {
+      const tile = document.getElementById(`letter-${id ?? back}`);
+      if (id) tile?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
+      else tile?.focus({ preventScroll: true });
     });
-  const join = () => {
+  };
+  const next = (after: string) => select(toCheck.find((letter) => letter.id !== after)?.id ?? null);
+
+  /** If another letter already has this character the two trade places, so mixing up O and 0 is one fix. */
+  const rename = (letter: Letter, char: string) => {
+    const other = kept.find((l) => l.id !== letter.id && l.char === char);
     setLetters((all) =>
-      all.flatMap((letter) => {
-        if (letter.id === picked[0].id)
-          return [{ ...letter, id: `j${letter.id}`, shapes: picked.flatMap((p) => p.shapes), skipped: false }];
-        return selected.has(letter.id) ? [] : [letter];
+      all.map((l) => {
+        if (l.id === letter.id) return { ...l, char, sure: true };
+        return l.id === other?.id ? { ...l, char: letter.char, sure: false } : l;
       }),
     );
-    setSelected(new Set());
+    // The one it traded with changed too, so that's the next to look at.
+    if (other) select(other.id);
+    else next(letter.id);
+  };
+  const typeAll = (text: string) => {
+    const characters = Array.from(text.replace(/\s/g, ""));
+    setTyping(text);
+    setLetters((all) => {
+      let at = 0;
+      return all.map((l) => (l.skipped ? l : { ...l, char: characters[at++] ?? "", sure: true }));
+    });
+  };
+  const extra = typing === null ? 0 : Array.from(typing.replace(/\s/g, "")).length - kept.length;
+
+  const join = () => {
+    if (!picked || !following) return;
+    const id = `${picked.id}+${following.id}`;
+    const whole = { ...picked, id, shapes: [...picked.shapes, ...following.shapes], sure: false, skipped: false };
+    setLetters((all) => all.flatMap((l) => (l.id === picked.id ? [whole] : l.id === following.id ? [] : [l])));
+    setSelected(id);
   };
   const split = () => {
-    setLetters((all) =>
-      all.flatMap((letter) =>
-        selected.has(letter.id) && letter.shapes.length > 1
-          ? letter.shapes.map((shape) => ({ id: String(shape), shapes: [shape], skipped: letter.skipped }))
-          : [letter],
-      ),
-    );
-    setSelected(new Set());
+    if (!picked || !sheet) return;
+    const taken = new Set(letters.filter((l) => l.id !== picked.id).map((l) => l.char));
+    const parts = picked.shapes.map((shape) => {
+      const { char } = sheet.shapes[shape];
+      const free = !taken.has(char);
+      taken.add(char);
+      return { id: String(shape), shapes: [shape], char: free ? char : "", sure: false, skipped: picked.skipped };
+    });
+    setLetters((all) => all.flatMap((l) => (l.id === picked.id ? parts : [l])));
+    setSelected(parts[0].id);
   };
-  const skip = (skipped: boolean) => {
-    // Drop or reopen the matching characters too, so the rest stay lined up.
-    if (skipped) {
-      const dropped = new Set(kept.flatMap((letter, index) => (selected.has(letter.id) ? [index] : [])));
-      if (characters.length === kept.length) setTyped(characters.filter((_, index) => !dropped.has(index)).join(""));
-    }
-    setLetters((all) => all.map((letter) => (selected.has(letter.id) ? { ...letter, skipped } : letter)));
-    setSelected(new Set());
-  };
-
-  const read = async () => {
-    if (!photo) return;
-    const mine = attempt.current;
-    setBusy("reading");
-    setError("");
-    try {
-      const result = await readLetters(photo.blob, letters.length);
-      if (mine === attempt.current) {
-        const all = Array.from(result);
-        // The reader sees left-out letters as well, so drop those when the counts line up.
-        setTyped(all.length === letters.length ? all.filter((_, index) => !letters[index].skipped).join("") : result);
-      }
-    } catch (problem) {
-      if (mine === attempt.current) setError((problem as Error).message);
-    }
-    if (mine === attempt.current) setBusy(null);
+  const skip = () => {
+    if (!picked) return;
+    const skipped = !picked.skipped;
+    const clash = !skipped && kept.some((l) => l.char === picked.char);
+    setLetters((all) => all.map((l) => (l.id === picked.id ? { ...l, skipped, char: clash ? "" : l.char } : l)));
+    if (skipped) select(null);
   };
 
   const build = async () => {
     if (!photo) return;
-    if (!matches) {
+    if (!ready) {
       setShakes((count) => count + 1);
-      document.getElementById("characters")?.focus();
+      if (blocked.length) select(blocked[0].id);
       return;
     }
     const mine = attempt.current;
     setBusy("building");
     setError("");
-    setSelected(new Set());
     try {
-      const items = kept.map((letter, index) => ({ char: characters[index], shapes: letter.shapes }));
+      const items = kept.map((letter) => ({ char: letter.char, shapes: letter.shapes }));
       const title = name.trim() || "My lettering";
       const blob = await buildFont(photo.blob, items, title, 0);
       const font: SavedFont = {
@@ -268,7 +299,8 @@ export function Workshop({ sampleCharacters }: { sampleCharacters: string }) {
       setCurrent(font);
       setSpacing(0);
       setBursts((count) => count + 1);
-      scrollTo("test");
+      setMade(true);
+      glideTo("test");
     } catch (problem) {
       if (mine === attempt.current) setError((problem as Error).message);
     }
@@ -295,21 +327,59 @@ export function Workshop({ sampleCharacters }: { sampleCharacters: string }) {
     setRemoved(null);
   };
 
+  const working = photo !== null || busy === "finding";
+  const step = made ? 2 : sheet ? 1 : 0;
+  /** Pointing at a letter lights up its twin, on the photo or in the tiles. */
+  const point = (event: React.PointerEvent<HTMLDivElement>) => {
+    const id = (event.target as Element).closest<HTMLElement>("[data-letter]")?.dataset.letter;
+    for (const node of event.currentTarget.querySelectorAll<HTMLElement>("[data-letter]"))
+      node.toggleAttribute("data-pointed", event.type !== "pointerleave" && node.dataset.letter === id);
+  };
+
   return (
     <>
-      <section id="make" className="make">
-        <Head
-          title={sheet ? "Check it." : "Make yours."}
-          lead={
-            sheet
-              ? "Make sure each letter has the right character under it, then build."
-              : "Dark on light or light on dark, with a clear gap between letters. Draw each one once. Capitals fill in for lowercase."
-          }
-        />
+      <section className="layer" id="make">
+        <div className="make" data-empty={!working || undefined}>
+          <header>
+            <h2>
+              {sheet ? (
+                <>
+                  <Hand>Did</Hand> we get it right?
+                </>
+              ) : (
+                <>
+                  <Hand>Your</Hand> turn.
+                </>
+              )}
+            </h2>
+            <p className="lead">
+              {sheet
+                ? "We’ve read every letter for you. If one is wrong, click it and type what it should be."
+                : "Write the alphabet, photograph it, and add the photo here. You only do it once."}
+            </p>
+            {!working && (
+              <ul className="tips">
+                <li>Dark pen on plain paper</li>
+                <li>A gap around every letter</li>
+                <li>Each letter once. Capitals fill in for lowercase</li>
+              </ul>
+            )}
+            <ol className="steps" aria-label="Progress">
+              {STEPS.map((label, index) => (
+                <li
+                  key={label}
+                  data-done={index < step || made || undefined}
+                  aria-current={index === step ? "step" : undefined}
+                >
+                  {label}
+                </li>
+              ))}
+            </ol>
+          </header>
         <input
           id="photo"
           type="file"
-          accept="image/png,image/jpeg,image/webp"
+          accept="image/*"
           tabIndex={-1}
           aria-label="Photo of letters"
           onChange={(event) => {
@@ -318,42 +388,44 @@ export function Workshop({ sampleCharacters }: { sampleCharacters: string }) {
             if (file) open(file);
           }}
         />
-        <Frame tone="wash">
-          <AnimatePresence mode="wait" initial={false}>
-            {!photo && busy !== "finding" ? (
-              <m.div
-                key="empty"
-                className="empty"
-                initial={{ opacity: 0, y: 24 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.97 }}
-                transition={{ duration: 0.22 }}
+          {!working ? (
+            <div className="empty">
+              <button
+                className="drop"
+                data-paper=""
+                data-dropping={dropping || undefined}
+                onClick={() => document.getElementById("photo")?.click()}
               >
-                <button
-                  className="drop"
-                  data-dropping={dropping || undefined}
-                  onClick={() => document.getElementById("photo")?.click()}
-                >
-                  <span>{dropping ? "Let go to add it" : "Drop your photo here"}</span>
-                  <small>or click to pick a PNG, JPG or WebP</small>
-                </button>
-
-                {error && (
-                  <p className="problem" role="alert">
-                    {error}
-                  </p>
-                )}
-              </m.div>
-            ) : (
-              <m.div
-                key="sheet"
-                className="bench"
-                initial={{ opacity: 0, y: 24 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.97 }}
-                transition={{ duration: 0.22 }}
-              >
-                <div className="photo" data-finding={busy === "finding" || undefined}>
+                <svg viewBox="0 0 48 48" aria-hidden="true">
+                  <path d="M24 33V9M14 18.5 24 8.5l10 10M8 31v8.5h32V31" />
+                </svg>
+                <span>{dropping ? "Let go to add it" : "Drop your photo here"}</span>
+                <b>Choose a photo</b>
+                <small>Photos aren’t kept on our server.</small>
+              </button>
+              <div className="samples">
+                <p>Nothing written yet? Try one of ours.</p>
+                <ul>
+                  {SAMPLES.map(({ name, label }) => (
+                    <li key={name}>
+                      <button onClick={(event) => trySample(name, event.currentTarget.querySelector("img"))}>
+                        <Image src={`/${name}-sheet.webp`} alt="" width={240} height={222} sizes="160px" />
+                        {label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {error && (
+                <p className="problem" role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="bench" onPointerOver={point} onPointerLeave={point}>
+              <div className="source">
+                <div className="photo" data-paper="in" data-finding={busy === "finding" || undefined}>
                   {photo && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={photo.url} alt="Your photo" />
@@ -364,141 +436,140 @@ export function Workshop({ sampleCharacters }: { sampleCharacters: string }) {
                         <path
                           key={letter.id}
                           d={letter.shapes.map((index) => sheet.shapes[index].path).join("")}
+                          data-letter={letter.id}
                           data-skipped={letter.skipped || undefined}
-                          data-selected={selected.has(letter.id) || undefined}
-                          onClick={() => toggle(letter.id)}
+                          data-selected={selected === letter.id || undefined}
+                          onClick={() => select(letter.id)}
                         />
                       ))}
                     </svg>
                   )}
                 </div>
-                <form
-                  className="panel"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!busy) build();
-                  }}
-                >
-                  <div role="status">
-                    <h2>
-                      {sheet
-                        ? `Found ${letters.length} ${letters.length === 1 ? "letter" : "letters"}`
-                        : "Finding letters…"}
-                    </h2>
-                  </div>
-                  <m.div
-                    key={shakes}
-                    className="field"
-                    animate={shakes ? { x: [0, -9, 8, -6, 4, 0] } : undefined}
-                    transition={{ duration: 0.36 }}
-                  >
-                    <label htmlFor="characters">Type them in order, row by row</label>
-                    <textarea
-                      id="characters"
-                      rows={3}
-                      value={typed}
-                      disabled={!sheet}
-                      autoCapitalize="off"
-                      autoComplete="off"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      aria-describedby="hint"
-                      onChange={(event) => setTyped(event.target.value)}
-                    />
-                    <div className="meter" aria-hidden="true">
-                      <i
-                        data-state={matches ? "good" : repeated || characters.length > kept.length ? "bad" : undefined}
-                        style={{ scale: `${kept.length ? Math.min(1, characters.length / kept.length) : 0} 1` }}
+                <HoldButton label="Hold to start over" onConfirm={reset} />
+              </div>
+              <div className="tray" data-paper="out">
+                <div role="status">
+                  <h3>
+                    {sheet
+                      ? `${letters.length} ${letters.length === 1 ? "letter" : "letters"} found`
+                      : "Finding your letters…"}
+                  </h3>
+                </div>
+                {sheet ? (
+                  <>
+                    <LetterGrid letters={letters} shapes={sheet.shapes} selected={selected} onSelect={select} />
+                    <details className="field">
+                      <summary>Type them all at once</summary>
+                      <label htmlFor="characters">In order, row by row</label>
+                      <textarea
+                        id="characters"
+                        rows={2}
+                        value={typing ?? kept.map((letter) => letter.char).join("")}
+                        autoCapitalize="off"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        aria-describedby="hint"
+                        onChange={(event) => typeAll(event.target.value)}
+                        onBlur={() => setTyping(null)}
                       />
-                    </div>
-                    <p id="hint" data-bad={(sheet && shakes > 0 && !matches) || undefined}>
-                      {sheet ? hint : "This takes a second or two."}
-                    </p>
-                  </m.div>
-                  {sheet && (
-                    <p className="reader">
-                      <button type="button" className="link" onClick={read} disabled={busy !== null}>
-                        {busy === "reading" ? "Reading…" : "Read them for me"}
+                      <p id="hint" data-bad={extra > 0 || undefined}>
+                        {extra > 0
+                          ? `${extra} too many. The photo has ${kept.length} letters.`
+                          : `${kept.length - unnamed.length} of ${kept.length} named`}
+                      </p>
+                    </details>
+                  </>
+                ) : (
+                  <LetterSkeleton />
+                )}
+              </div>
+              {sheet && (
+                <m.div
+                  key={shakes}
+                  className="dock"
+                  animate={shakes ? { x: [0, -9, 8, -6, 4, 0] } : undefined}
+                  transition={{ duration: 0.36 }}
+                >
+                  {picked ? (
+                    <LetterEditor
+                      key={picked.id}
+                      letter={picked}
+                      shapes={sheet.shapes}
+                      repeated={repeated.includes(picked)}
+                      onRename={(char) => rename(picked, char)}
+                      onJoin={canJoin ? join : undefined}
+                      onSplit={picked.shapes.length > 1 ? split : undefined}
+                      onSkip={skip}
+                      onClose={() => select(null)}
+                    />
+                  ) : (
+                    <form
+                      className="finish"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!busy) build();
+                      }}
+                    >
+                      <div className="status">
+                        <p role="status">{status}</p>
+                        <div className="meter" aria-hidden="true">
+                          <i style={{ scale: `${kept.length ? 1 - toCheck.length / kept.length : 0} 1` }} />
+                        </div>
+                      </div>
+                      {toCheck.length > 0 && (
+                        <button type="button" className="soft" onClick={() => select(toCheck[0].id)}>
+                          Check {toCheck.length === 1 ? "it" : "them"}
+                        </button>
+                      )}
+                      <label className="name">
+                        <span>Font name</span>
+                        <input value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
+                      </label>
+                      <button className="primary" disabled={busy !== null} data-busy={busy === "building" || undefined}>
+                        {busy === "building" ? "Building your font…" : "Make my font"}
                       </button>
-                      <small>Sends the photo to OpenAI. Check the result.</small>
-                    </p>
+                    </form>
                   )}
-                  <div className="field">
-                    <label htmlFor="name">Font name</label>
-                    <input id="name" value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
-                  </div>
                   {error && (
                     <p className="problem" role="alert">
                       {error}
                     </p>
                   )}
-                  <div className="actions">
-                    <button
-                      className="primary"
-                      disabled={!sheet || busy !== null}
-                      data-busy={busy === "building" || undefined}
-                    >
-                      {busy === "building" ? "Building your font…" : "Make my font"}
-                    </button>
-                    <HoldButton label="Hold to start over" onConfirm={reset} />
-                  </div>
-                  <small>Only use lettering you have the right to copy.</small>
-                </form>
-                <div className="tray">
-                  {sheet ? (
-                    <>
-                      <p>Something wrong? Select letters to join pieces or leave them out.</p>
-                      <LetterGrid
-                        letters={letters}
-                        shapes={sheet.shapes}
-                        names={names}
-                        selected={selected}
-                        onToggle={toggle}
-                      />
-                    </>
-                  ) : (
-                    <LetterSkeleton />
-                  )}
-                </div>
-              </m.div>
-            )}
-          </AnimatePresence>
-        </Frame>
+                </m.div>
+              )}
+              <small className="rights">Only use lettering you have the right to copy.</small>
+            </div>
+          )}
+        </div>
       </section>
-      {sheet && (
-        <SelectionBar
-          picked={picked}
-          shapes={sheet.shapes}
-          canJoin={canJoin}
-          onJoin={join}
-          onSplit={split}
-          onSkip={skip}
-          onClear={() => setSelected(new Set())}
-        />
-      )}
-      <section id="test" className="test">
-        <Head title="Test it." lead="Type anything. Change the size and spacing until it feels right." />
-        <Frame tone="tint">
+      <section className="layer" id="test">
           {bursts > 0 && sheet && (
             <Burst key={bursts} shapes={kept.flatMap((l) => l.shapes.map((i) => sheet.shapes[i]))} />
           )}
           <Tester
-            family={current ? `glyphly-${current.id}` : "Glyphly Sample"}
+            family={current ? `glyphly-${current.id}` : sample.family}
             name={current?.name ?? null}
+            sample={sample.label}
             spacing={spacing}
             onSpacing={setSpacing}
             onDownload={save}
           />
-        </Frame>
       </section>
       <SavedFonts
         fonts={fonts}
+        samples={SAMPLES}
+        onSample={(label) => {
+          setCurrent(null);
+          setSample(SAMPLES.find((other) => other.label === label)!);
+          glideTo("test");
+        }}
         current={current?.id ?? null}
         removed={removed}
         onOpen={(font) => {
           setCurrent(font);
           setSpacing(font.spacing);
-          scrollTo("test");
+          glideTo("test");
         }}
         onRemove={remove}
         onUndo={undo}
