@@ -24,7 +24,6 @@ function start(): Worker {
   const script = path.join(process.cwd(), "scripts", "generate_font.py");
   const child = spawn(/* turbopackIgnore: true */ python, [script, "--serve"], {
     windowsHide: true,
-    env: { ...process.env, OPENAI_API_KEY: "" },
   });
   const worker: Worker = { child, jobs: new Map() };
 

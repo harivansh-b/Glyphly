@@ -48,13 +48,6 @@ export async function findLetters(photo: Blob): Promise<Sheet> {
   return (await post("/api/segment", form)).json();
 }
 
-export async function readLetters(photo: Blob, count: number): Promise<string> {
-  const form = new FormData();
-  form.append("image", photo);
-  form.append("count", String(count));
-  return (await (await post("/api/analyze", form)).json()).characters;
-}
-
 export async function buildFont(photo: Blob, items: FontItem[], name: string, spacing: number): Promise<Blob> {
   const form = new FormData();
   form.append("image", photo);
