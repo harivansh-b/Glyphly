@@ -3,6 +3,7 @@ import { Footer } from "@/components/footer";
 import { Nav } from "@/components/nav";
 import { MotionRoot } from "@/components/scroll";
 import { Journey, type FlyingLetter } from "@/components/journey";
+import { TravellingPaper } from "@/components/paper";
 import { Workshop } from "@/components/workshop";
 import sample from "./sample.json";
 
@@ -49,16 +50,19 @@ export default function Page() {
         </defs>
       </svg>
       <Nav />
-      <main>
-        <Journey width={width} height={height} count={shapes.length} scale={GROW} letters={letters} />
-        {/* Each boundary starts up on its own, so no single task holds up the page. */}
+      <div className="table">
+        <TravellingPaper />
+        <main>
+          <Journey width={width} height={height} count={shapes.length} scale={GROW} letters={letters} />
+          {/* Starts up on its own, so no single task holds up the page. */}
+          <Suspense>
+            <Workshop />
+          </Suspense>
+        </main>
         <Suspense>
-          <Workshop />
+          <Footer />
         </Suspense>
-      </main>
-      <Suspense>
-        <Footer />
-      </Suspense>
+      </div>
     </MotionRoot>
   );
 }
