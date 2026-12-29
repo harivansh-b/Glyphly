@@ -8,7 +8,7 @@
 [![Motion](https://img.shields.io/badge/Motion-15-FFF312?logo=motion&logoColor=black)](https://motion.dev)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2EA44F)](LICENSE)
 
-Turn a photo of letters into a font. Add a photo of drawn or printed letters, check the characters, test the result in the browser and download an installable `.ttf`.
+Turn a photo of letters into a font. Add a photo of drawn or printed letters, check the names Glyphly gave them, test the result in the browser and download an installable `.ttf`.
 
 ## Setup
 
@@ -22,7 +22,7 @@ npm run dev
 
 Open `http://localhost:3000`.
 
-Everything works without configuration. To turn on "Read them for me", copy `.env.example` to `.env.local` and set `OPENAI_API_KEY`. That button sends the photo to OpenAI; nothing else does. Set `PYTHON_BIN` if Python isn't on your path as `python` (Windows) or `python3`.
+No keys and no configuration: letters are read on your own server and photos go nowhere else. Set `PYTHON_BIN` if Python isn't on your path as `python` (Windows) or `python3`.
 
 ## What makes a good photo
 
@@ -30,7 +30,7 @@ Everything works without configuration. To turn on "Read them for me", copy `.en
 - A clear gap between letters, in as many rows as you like.
 - Each character once. If a letter only exists in one case, it fills in for the other.
 
-If a letter breaks into pieces, select them and choose Join. If a smudge is picked up, choose Leave out.
+Glyphly works out which character each letter is and marks the ones it is unsure about. Click a letter to correct it, to join it with the next piece if it broke in two, or to leave out a smudge.
 
 ## How it fits together
 
@@ -38,45 +38,44 @@ If a letter breaks into pieces, select them and choose Join. If a smudge is pick
 flowchart LR
     P["Photo of letters"] --> B["Browser<br/>shrinks the photo"]
     B --> S["/api/segment"]
-    S <--> W["Python worker<br/>finds, traces, builds"]
-    S --> C["Check characters,<br/>join or leave out letters"]
+    S <--> W["Python worker<br/>finds, traces, reads, builds"]
+    S --> C["Check the names,<br/>join or leave out letters"]
     C --> F["/api/font"]
     F <--> W
     F --> T["Test, save and<br/>download the TTF"]
-    C -.->|"optional"| A["/api/analyze"]
-    A -.-> O["OpenAI<br/>reads the letters"]
 ```
 
-The browser handles corrections, testing and saved fonts. Next.js checks each request and passes it to one long-running Python process, which traces the letters and writes the font. Nothing is stored on the server.
+The browser handles corrections, testing and saved fonts. Next.js checks each request and passes it to one long-running Python process, which traces the letters, reads them and writes the font. Nothing is stored on the server.
 
 [architecture.md](architecture.md) explains each part in detail.
 
-
 ```text
 app/page.tsx               The page, top to bottom
+app/globals.css            Colours, controls and the workshop
 app/scenes.css             Layout, type and scroll motion
-app/api/segment            Photo → letter outlines
+app/api/segment            Photo → letter outlines and their characters
 app/api/font               Photo + characters → TTF
-app/api/analyze            Photo → characters (optional, OpenAI)
 components/workshop.tsx    Main flow and state; the other components are its parts
 components/journey.tsx     Hero and the scroll sequence that follows it
-components/scroll.tsx      Shared heading and frame used by every section
+components/paper.tsx       The sheet of paper that travels from section to section
+components/scroll.tsx      Handwritten words and typed letters in headings
 lib/site.ts                Your name and footer links
 lib/worker.ts              Keeps one Python process running
 lib/client.ts              Uploads, downloads and saved fonts (IndexedDB)
 scripts/generate_font.py   Finds, traces and builds
+scripts/letter_reader.py   Works out which character each letter is
+scripts/train_reader.py    Trains the reader (only needed to change it)
 scripts/make_sample.py     Draws the three sample sheets and builds their fonts
 ```
 
 ## API
 
-All three routes take multipart form data with an `image` (PNG, JPG or WebP, up to 7.5 MB). Errors come back as `{ "error": "…" }`.
+Both routes take multipart form data with an `image` (PNG, JPG or WebP, up to 7.5 MB). Errors come back as `{ "error": "…" }`.
 
 | Route | Other fields | Returns |
 | --- | --- | --- |
-| `POST /api/segment` | none | `{ width, height, shapes: [{ x, y, w, h, row, path }] }` |
+| `POST /api/segment` | none | `{ width, height, shapes: [{ x, y, w, h, row, path, char, sure }] }` |
 | `POST /api/font` | `characters` in reading order, or `items` as JSON `[{ "char": "A", "shapes": [0] }]`; optional `name`, `spacing` | the `.ttf` file |
-| `POST /api/analyze` | optional `count` | `{ characters }` |
 
 ## Checks
 
@@ -88,4 +87,4 @@ npm run build
 
 ## Deployment
 
-The API routes start a Python process, so host this somewhere that runs Node and Python together, such as a container. It won't make fonts on Vercel's Node runtime. There is no sign-in or rate limiting, so add a limit in front of `/api` before opening it to the public, especially with an OpenAI key set.
+The API routes start a Python process, so host this somewhere that runs Node and Python together, such as a container. It won't make fonts on Vercel's Node runtime. There is no sign-in or rate limiting, so add a limit in front of `/api` before opening it to the public.
